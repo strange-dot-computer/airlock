@@ -8,14 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: "Stage via OIDC, finalize after npm approval, or bootstrap initial 0.1.0 with NPM_TOKEN"
+        description: "Stage npm package via OIDC or finalize after npm approval"
         type: choice
         required: true
         default: stage
         options:
           - stage
           - finalize
-          - bootstrap
       version:
         description: "Optional package version (defaults to package.json version)"
         required: false
@@ -117,7 +116,7 @@ jobs:
             hasGhRelease = false;
           }
 
-          if (phase === "stage" || phase === "bootstrap") {
+          if (phase === "stage") {
             if (isPublished) {
               console.log(`${pkg.name}@${version} is already published on npm; skipping.`);
               process.exit(0);
@@ -137,7 +136,7 @@ jobs:
             }
           } else if (phase === "finalize") {
             if (!existingTagSha) {
-              throw new Error(`Tag ${tag} does not exist. Stage or bootstrap before finalizing.`);
+              throw new Error(`Tag ${tag} does not exist. Stage before finalizing.`);
             }
             if (existingTagSha !== headSha) {
               throw new Error(`Tag ${tag} points to ${existingTagSha}, expected ${headSha}.`);
@@ -159,9 +158,9 @@ jobs:
 
   npm:
     needs: validate
-    name: ${{ needs.validate.outputs.phase == 'bootstrap' && 'Bootstrap npm package' || 'Stage npm package' }}
+    name: Stage npm package
     environment: npm-publish
-    if: needs.validate.outputs.phase == 'stage' || needs.validate.outputs.phase == 'bootstrap'
+    if: needs.validate.outputs.phase == 'stage'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -192,16 +191,13 @@ jobs:
           bun --bun node_modules/vitest/vitest.mjs run
       - name: Pack and stage package
         env:
-          RELEASE_PHASE: ${{ needs.validate.outputs.phase }}
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
-          NODE_AUTH_TOKEN: ${{ needs.validate.outputs.phase == 'bootstrap' && secrets.NPM_TOKEN || '' }}
         run: |
           node --input-type=module - <<'EOF'
           import { execFileSync } from "node:child_process";
-          import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+          import { mkdirSync, readdirSync } from "node:fs";
           import { join } from "node:path";
 
-          const phase = process.env.RELEASE_PHASE;
           const version = process.env.RELEASE_VERSION;
           const destDir = join(process.env.RUNNER_TEMP, "airlock-tarball");
           mkdirSync(destDir, { recursive: true });
@@ -222,29 +218,12 @@ jobs:
             distTagArgs.push("--tag", distTag);
           }
 
-          const publishEnv = { ...process.env };
-          if (phase === "bootstrap") {
-            if (!process.env.NODE_AUTH_TOKEN) {
-              throw new Error("Bootstrap phase requires secrets.NPM_TOKEN in the npm-publish environment.");
-            }
-            const npmrcPath = join(process.env.RUNNER_TEMP, "bootstrap.npmrc");
-            writeFileSync(npmrcPath, "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n", { mode: 0o600 });
-            publishEnv.NPM_CONFIG_USERCONFIG = npmrcPath;
-            console.log(`Staging @strange.computer/airlock@${version} via bootstrap NPM_TOKEN...`);
-            execFileSync(
-              "pnpm",
-              ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public", "--provenance", ...distTagArgs],
-              { stdio: "inherit", env: publishEnv },
-            );
-          } else {
-            delete publishEnv.NODE_AUTH_TOKEN;
-            console.log(`Staging @strange.computer/airlock@${version} via OIDC Trusted Publishing...`);
-            execFileSync(
-              "pnpm",
-              ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public", ...distTagArgs],
-              { stdio: "inherit", env: publishEnv },
-            );
-          }
+          console.log(`Staging @strange.computer/airlock@${version} via OIDC Trusted Publishing...`);
+          execFileSync(
+            "pnpm",
+            ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public", ...distTagArgs],
+            { stdio: "inherit" },
+          );
           EOF
 
   draft-release:

@@ -1,0 +1,26 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        runtime: [node, bun]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.runtime == 'bun'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck && pnpm build
+      - run: pnpm test
+        if: matrix.runtime == 'node'
+      - run: bun --bun node_modules/vitest/vitest.mjs run && bun dist/cli.js --help
+        if: matrix.runtime == 'bun'
+      - run: node dist/cli.js --help
+        if: matrix.runtime == 'node'

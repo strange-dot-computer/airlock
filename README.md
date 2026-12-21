@@ -7,7 +7,7 @@ Airlock maintains a private staging repository and a public open-source reposito
 Install Airlock with Node.js 22 or later (or run the compiled CLI with Bun). Git is required for repository operations, and the GitHub CLI is required for PR tracking.
 
 ```sh
-pnpm add -D @strange-dot-computer/airlock
+pnpm add -D @strange.computer/airlock
 pnpm exec airlock init
 ```
 
@@ -50,7 +50,7 @@ Configure `disclosure` with required files, license text, binary extensions, for
 ## Library
 
 ```ts
-import { loadConfig, check, snapshot } from '@strange-dot-computer/airlock';
+import { loadConfig, check, snapshot } from '@strange.computer/airlock';
 
 const config = loadConfig(process.cwd());
 const violations = check({ root: process.cwd(), config, target: 'staging' });

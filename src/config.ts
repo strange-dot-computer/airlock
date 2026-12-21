@@ -10,6 +10,7 @@ export interface Config {
   upstreamRevFile?: string;
   stagingOnly: string[];
   publicOnly: string[];
+  changeset?: { dir?: string; requireFor: string[] };
   transforms: { replace?: Replacement[]; patchesDir?: string };
   disclosure: {
     requiredPublicFiles: string[];
@@ -51,11 +52,17 @@ function pattern(value: unknown, path: string): void {
 }
 /** Validate every configured field before any repository mutation. */
 export function validateConfig(value: unknown): Config {
-  const c = object(value, '', ['stagingRepo','publicRepo','defaultPublicDir','upstreamRevFile','stagingOnly','publicOnly','transforms','disclosure']);
+  const c = object(value, '', ['stagingRepo','publicRepo','defaultPublicDir','upstreamRevFile','stagingOnly','publicOnly','transforms','disclosure','changeset']);
   for (const key of ['stagingRepo','publicRepo']) if (!/^[\w.-]+\/[\w.-]+$/.test(string(c[key], key))) fail(key, 'owner/repository');
   pathString(c.defaultPublicDir, 'defaultPublicDir');
   if (c.upstreamRevFile !== undefined) pathString(c.upstreamRevFile, 'upstreamRevFile');
   for (const key of ['stagingOnly','publicOnly']) array(c[key], key, pathString);
+  if (c.changeset !== undefined) {
+    const changeset = object(c.changeset, 'changeset', ['dir','requireFor']);
+    if (changeset.dir !== undefined) pathString(changeset.dir, 'changeset.dir');
+    if (!Array.isArray(changeset.requireFor) || !changeset.requireFor.length) fail('changeset.requireFor', 'nonempty array');
+    array(changeset.requireFor, 'changeset.requireFor', pathString);
+  }
   const t = object(c.transforms, 'transforms', ['replace','patchesDir']);
   if (t.patchesDir !== undefined) pathString(t.patchesDir, 'transforms.patchesDir');
   if (t.replace !== undefined) array(t.replace, 'transforms.replace', (value, p) => {

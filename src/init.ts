@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync, copyFileSync, constants } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { git, gitRoot } from './git.js';
 import type { Config } from './config.js';
 export const disclosureWorkflow = `name: Disclosure gate
@@ -23,11 +24,17 @@ export function init(root = process.cwd()): void {
   const match = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(remote);
   const stagingRepo = match ? `${match[1]}/${match[2]}` : 'owner/project-staging';
   const publicRepo = stagingRepo.replace(/-staging$/,'');
-  const config: Config = { stagingRepo,publicRepo,defaultPublicDir:`public/${publicRepo.split('/')[1]}`,stagingOnly:['.staging/**','.github/workflows/disclosure-gate.yml','AGENTS.md','public/**'],publicOnly:[],transforms:{},disclosure:{requiredPublicFiles:[],binaryExtensions:[],forbiddenPatterns:[],publicOnlyForbiddenPatterns:[]} };
+  const config: Config = { stagingRepo,publicRepo,defaultPublicDir:`public/${publicRepo.split('/')[1]}`,stagingOnly:['.staging/**','.github/workflows/disclosure-gate.yml','AGENTS.md','.agents/**','public/**'],publicOnly:[],transforms:{},disclosure:{requiredPublicFiles:[],binaryExtensions:[],forbiddenPatterns:[],publicOnlyForbiddenPatterns:[]} };
   const entries = {'.staging/config.json':JSON.stringify(config,null,2)+'\n','.github/workflows/disclosure-gate.yml':disclosureWorkflow,'.staging/patches/.gitkeep':''};
   for (const [path,content] of Object.entries(entries)) {
     const file = join(root,path);
     if (existsSync(file)) continue;
     mkdirSync(dirname(file),{recursive:true}); writeFileSync(file,content,{flag:'wx'});
+  }
+  const skill = join(root,'.agents/skills/airlock/SKILL.md');
+  if (!existsSync(skill)) {
+    const bundled = resolve(dirname(fileURLToPath(import.meta.url)), '../skills/airlock/SKILL.md');
+    mkdirSync(dirname(skill),{recursive:true});
+    copyFileSync(bundled,skill,constants.COPYFILE_EXCL);
   }
 }

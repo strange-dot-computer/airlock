@@ -7,7 +7,7 @@ import { patchFiles, replace, transform } from './transforms.js';
 
 interface Roots { stagingRoot?: string; publicDir?: string }
 interface SyncOptions extends Roots { noFetch?: boolean; noCommit?: boolean; allowNonMain?: boolean; check?: boolean }
-export interface ExportOptions { source?: string; publicDir?: string; branch: string; noFetch?: boolean; resetBranch?: boolean; forceStaleBase?: boolean; publicPr?: string; stagingPr?: number }
+export interface ExportOptions { source?: string; publicDir?: string; branch: string; noFetch?: boolean; resetBranch?: boolean; forceStaleBase?: boolean; noChangeset?: boolean; publicPr?: string; stagingPr?: number }
 function roots(options: Roots) {
   const staging = gitRoot(resolve(options.stagingRoot ?? process.cwd()));
   const config = loadConfig(staging);
@@ -107,6 +107,23 @@ export function exportBranch(options: ExportOptions): void {
     const checkout = checkoutBase(publicDir,dir,base);
     for (const path of files(checkout)) if (anyMatch(path,config.publicOnly)) copy(checkout,projected,path);
     assertDisclosure({root:projected,config,target:'public',skipGit:true});
+    if (config.changeset && !options.noChangeset) {
+      const changed = differences(projected,checkout,config);
+      const matched = changed.filter(p => anyMatch(p,config.changeset!.requireFor));
+      if (matched.length) {
+        const changesetDir = config.changeset.dir ?? '.changeset';
+        const prefix = changesetDir + '/';
+        const hasChangeset = changed.some(path => {
+          const name = path.slice(prefix.length);
+          return path.startsWith(prefix) && !name.includes('/') && name.endsWith('.md')
+            && name.toLowerCase() !== 'readme.md' && existsSync(join(projected,path));
+        });
+        if (!hasChangeset) {
+          const summary = matched.slice(0,5).join(', ') + (matched.length > 5 ? ` (+${matched.length - 5} more)` : '');
+          throw new Error(`Changeset required for ${summary}. Add a changeset in staging (${changesetDir}/*.md) or pass --no-changeset.`);
+        }
+      }
+    }
     git(publicDir,['checkout',options.resetBranch ? '-B' : '-b',options.branch,base]);
     install(projected,publicDir,config);
     commit(publicDir,`Export staging ${options.branch}`);

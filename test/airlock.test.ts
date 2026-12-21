@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { matches, validateConfig, check, snapshot, sync, exportBranch, parity, refreshPatches, upsertMarker, validatePrUrl, type Config } from '../src/index.js';
+import { matches, validateConfig, init, check, snapshot, sync, exportBranch, parity, refreshPatches, upsertMarker, validatePrUrl, type Config } from '../src/index.js';
 import { git } from '../src/git.js';
 const temporary: string[] = [];
 afterEach(() => { for (const dir of temporary.splice(0)) rmSync(dir,{recursive:true,force:true}); });
@@ -73,5 +73,70 @@ describe('tracking',()=>{
     const first=upsertMarker('Description','exported',url); const updated=upsertMarker(first,'merged',url);
     expect(updated).toContain('Description'); expect(updated).toContain('Airlock merged'); expect(updated.match(/airlock:start/g)).toHaveLength(1); expect(upsertMarker(updated,'merged',url)).toBe(updated);
     expect(validatePrUrl(url,'example/project')).toBe(42); expect(()=>validatePrUrl(url,'example/other')).toThrow(); expect(()=>validatePrUrl('https://github.com.evil.test/example/project/pull/42')).toThrow();
+  });
+});
+
+describe('changeset configuration',()=>{
+  it('accepts default and custom changeset directories',()=>{
+    for (const changeset of [{requireFor:['src/**']},{dir:'releases',requireFor:['src/**']}]) {
+      expect(validateConfig({...config(),changeset}).changeset).toEqual(changeset);
+    }
+  });
+  it.each([
+    [{requireFor:[]},'changeset.requireFor'],
+    [{dir:'../outside',requireFor:['src/**']},'changeset.dir'],
+    [{requireFor:['../outside']},'changeset.requireFor[0]'],
+  ])('rejects invalid changeset configuration %j',(changeset,path)=>{
+    expect(()=>validateConfig({...config(),changeset})).toThrow(path);
+  });
+});
+describe('changeset export gate',()=>{
+  function gatedFixture(dir?: string) {
+    const f=fixture();
+    write(f.staging,'.staging/config.json',JSON.stringify({...config(),changeset:{dir,requireFor:['src/**']}}));
+    return f;
+  }
+  it.each(['missing','README','nested','deleted'])('rejects a %s changeset before mutating public main',kind=>{
+    const {staging,publicDir}=gatedFixture();
+    if (kind==='README') write(staging,'.changeset/README.md','instructions');
+    if (kind==='nested') write(staging,'.changeset/nested/release.md','release');
+    if (kind==='deleted') {
+      write(publicDir,'.changeset/old.md','release');
+      write(staging,'.staging/upstream-rev',commit(publicDir)+'\n');
+    }
+    write(staging,'src/feature.ts','feature');
+    const head=git(publicDir,['rev-parse','HEAD']);
+    expect(()=>exportBranch({source:staging,publicDir,branch:'feature',noFetch:true})).toThrow(/src\/feature\.ts.*\.changeset\/\*\.md.*--no-changeset/s);
+    expect(git(publicDir,['branch','--show-current']).trim()).toBe('main');
+    expect(git(publicDir,['rev-parse','HEAD'])).toBe(head);
+    expect(git(publicDir,['status','--porcelain'])).toBe('');
+    expect(git(publicDir,['branch','--list','feature'])).toBe('');
+  });
+  it.each(['.changeset','releases'])('exports with a live changeset in %s',dir=>{
+    const {staging,publicDir}=gatedFixture(dir==='.changeset' ? undefined : dir);
+    write(staging,'src/feature.ts','feature');
+    write(staging,`${dir}/feature.md`,'release');
+    exportBranch({source:staging,publicDir,branch:'feature',noFetch:true});
+    expect(read(publicDir,`${dir}/feature.md`)).toBe('release');
+    expect(read(publicDir,'src/feature.ts')).toBe('feature');
+  });
+  it.each([false,true])('exports without a changeset with bypass=%s',noChangeset=>{
+    const {staging,publicDir}=gatedFixture();
+    const path=noChangeset ? 'src/feature.ts' : 'docs/guide.md';
+    write(staging,path,'change');
+    exportBranch({source:staging,publicDir,branch:'feature',noFetch:true,noChangeset});
+    expect(read(publicDir,path)).toBe('change');
+  });
+});
+describe('init',()=>{
+  it('installs the bundled skill and preserves an existing installation',()=>{
+    const root=temp(); repo(root);
+    const path='.agents/skills/airlock/SKILL.md';
+    init(root);
+    expect(read(root,path)).toContain('name: airlock');
+    expect(JSON.parse(read(root,'.staging/config.json')).stagingOnly).toContain('.agents/**');
+    write(root,path,'custom instructions');
+    init(root);
+    expect(read(root,path)).toBe('custom instructions');
   });
 });

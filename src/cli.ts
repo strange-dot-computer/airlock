@@ -7,7 +7,7 @@ import { assertDisclosure } from './disclosure.js';
 import { init, sync, exportBranch, snapshot, parity, refreshPatches, track } from './index.js';
 
 const usage = 'Usage: airlock <init|check|sync|export|snapshot|parity|patch refresh|track exported|track merged> [options]';
-const exportUsage = 'Usage: airlock export --branch NAME [--source PATH] [--public-dir PATH] [--no-fetch] [--reset-branch] [--force-stale-base] [--no-changeset] [--public-pr URL] [--staging-pr NUMBER]';
+const exportUsage = 'Usage: airlock export --branch NAME [--message TEXT] [--source PATH] [--public-dir PATH] [--no-fetch] [--reset-branch] [--force-stale-base] [--no-changeset] [--public-pr URL] [--staging-pr NUMBER]';
 function main(): void {
   const [command,...args] = process.argv.slice(2);
   if (!command || command === '--help' || command === 'help') { console.log(usage + '\n' + exportUsage); return; }
@@ -18,7 +18,7 @@ function main(): void {
     init:{strings:[],flags:[],positionals:0},
     check:{strings:['root','target','config'],flags:['skip-git'],positionals:0},
     sync:{strings:['public-dir','staging-root'],flags:['no-fetch','no-commit','allow-non-main','check'],positionals:0},
-    export:{strings:['branch','source','public-dir','public-pr','staging-pr'],flags:['no-fetch','reset-branch','force-stale-base','no-changeset'],positionals:0},
+    export:{strings:['branch','message','source','public-dir','public-pr','staging-pr'],flags:['no-fetch','reset-branch','force-stale-base','no-changeset'],positionals:0},
     snapshot:{strings:['source'],flags:[],positionals:1},
     parity:{strings:['staging-root','public-dir'],flags:[],positionals:0},
     patch:{strings:['staging-root','public-dir'],flags:[],positionals:1},
@@ -42,7 +42,7 @@ function main(): void {
       assertDisclosure({root,config:loadConfig(root,str('config')),target,skipGit:flag('skip-git')}); break;
     }
     case 'sync': sync({...roots,noFetch:flag('no-fetch'),noCommit:flag('no-commit'),allowNonMain:flag('allow-non-main'),check:flag('check')}); break;
-    case 'export': exportBranch({...tracking,branch:required('branch'),publicDir:roots.publicDir,noFetch:flag('no-fetch'),resetBranch:flag('reset-branch'),forceStaleBase:flag('force-stale-base'),noChangeset:flag('no-changeset')}); break;
+    case 'export': exportBranch({...tracking,branch:required('branch'),message:str('message'),publicDir:roots.publicDir,noFetch:flag('no-fetch'),resetBranch:flag('reset-branch'),forceStaleBase:flag('force-stale-base'),noChangeset:flag('no-changeset')}); break;
     case 'snapshot': snapshot(positionals[0]!,str('source')); break;
     case 'parity': { const diff = parity(roots); if (diff.length) throw new Error(`Parity differences:\n${diff.join('\n')}`); break; }
     case 'patch': if (positionals[0] !== 'refresh') throw new Error(usage); refreshPatches(roots); break;

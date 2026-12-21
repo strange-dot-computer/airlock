@@ -1,13 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { type Config, loadConfig, anyMatch } from './config.js';
+import { type Config, loadConfig, anyMatch, regex } from './config.js';
 import { assertDisclosure } from './disclosure.js';
 import { clean, commonRoot, copy, files, git, gitRoot, publicBase, revision, temporary, run } from './git.js';
 import { patchFiles, replace, transform } from './transforms.js';
 
 interface Roots { stagingRoot?: string; publicDir?: string }
 interface SyncOptions extends Roots { noFetch?: boolean; noCommit?: boolean; allowNonMain?: boolean; check?: boolean }
-export interface ExportOptions { source?: string; publicDir?: string; branch: string; noFetch?: boolean; resetBranch?: boolean; forceStaleBase?: boolean; noChangeset?: boolean; publicPr?: string; stagingPr?: number }
+export interface ExportOptions { source?: string; publicDir?: string; branch: string; message?: string; noFetch?: boolean; resetBranch?: boolean; forceStaleBase?: boolean; noChangeset?: boolean; publicPr?: string; stagingPr?: number }
 function roots(options: Roots) {
   const staging = gitRoot(resolve(options.stagingRoot ?? process.cwd()));
   const config = loadConfig(staging);
@@ -101,6 +101,13 @@ export function exportBranch(options: ExportOptions): void {
   if (!options.forceStaleBase && (!existsSync(marker) || readFileSync(marker,'utf8').trim() !== base)) throw new Error('Stale upstream revision: sync first or use --force-stale-base');
   const existing = git(publicDir,['branch','--list',options.branch]).trim();
   if (existing && !options.resetBranch) throw new Error(`Export branch already exists: ${options.branch}`);
+  const message = options.message !== undefined
+    ? options.message.trim()
+    : (git(staging,['rev-parse','--verify','--quiet','HEAD'],[0,1]).trim() ? git(staging,['log','-1','--format=%s']).trim() : '') || `Update ${options.branch}`;
+  if (!message) throw new Error('Export commit message must not be empty');
+  for (const pattern of [...config.disclosure.forbiddenPatterns, ...(config.disclosure.publicOnlyForbiddenPatterns ?? [])]) {
+    if (regex(pattern).test(message)) throw new Error(`Disclosure check failed:\nCommit message: forbidden pattern ${pattern}`);
+  }
   temporary(dir => {
     const projected = join(dir,'projection'); mkdirSync(projected);
     project(staging,projected,staging,config,'public');
@@ -126,7 +133,7 @@ export function exportBranch(options: ExportOptions): void {
     }
     git(publicDir,['checkout',options.resetBranch ? '-B' : '-b',options.branch,base]);
     install(projected,publicDir,config);
-    commit(publicDir,`Export staging ${options.branch}`);
+    commit(publicDir,message);
   });
   if (options.publicPr) track('exported',{publicPr:options.publicPr,stagingPr:options.stagingPr,source:staging});
 }

@@ -35,6 +35,7 @@ describe('repository operations',()=>{
     expect(parity({stagingRoot:staging,publicDir})).toEqual([]);
     write(staging,'other.txt','exported\n'); commit(staging);
     exportBranch({source:staging,publicDir,branch:'feature',noFetch:true});
+    expect(git(publicDir,['log','-1','--format=%s']).trim()).toBe('fixture');
     expect(read(publicDir,'public-only.txt')).toBe('public metadata\n'); expect(read(publicDir,'other.txt')).toBe('exported\n');
     git(publicDir,['checkout','main']); git(publicDir,['merge','--ff-only','feature']);
     write(publicDir,'new.txt','new public file'); commit(publicDir);
@@ -46,6 +47,38 @@ describe('repository operations',()=>{
     expect(read(staging,'.staging/upstream-rev').trim()).toBe(git(publicDir,['rev-parse','HEAD']).trim());
     expect(parity({stagingRoot:staging,publicDir})).toEqual([]);
     sync({stagingRoot:staging,publicDir,noFetch:true,check:true});
+  });
+  it('overrides the exported commit message and checks commit messages against public disclosure patterns',()=>{
+    const {root,staging,publicDir,base}=fixture();
+    write(staging,'other.txt','exported\n'); commit(staging);
+    exportBranch({source:staging,publicDir,branch:'override',noFetch:true,message:'Publish clean feature'});
+    expect(git(publicDir,['log','-1','--format=%s']).trim()).toBe('Publish clean feature');
+    git(publicDir,['checkout','main']);
+    const assertUnchanged=(branch:string)=>{
+      expect(git(publicDir,['branch','--show-current']).trim()).toBe('main');
+      expect(git(publicDir,['rev-parse','HEAD']).trim()).toBe(base);
+      expect(git(publicDir,['status','--porcelain'])).toBe('');
+      expect(git(publicDir,['branch','--list',branch])).toBe('');
+    };
+    expect(()=>exportBranch({source:staging,publicDir,branch:'empty',noFetch:true,message:'   '})).toThrow('Export commit message must not be empty');
+    assertUnchanged('empty');
+    expect(()=>exportBranch({source:staging,publicDir,branch:'override-secret',noFetch:true,message:'Leak TOP_SECRET'})).toThrow(/Disclosure check failed:[\s\S]*Commit message: forbidden pattern/);
+    assertUnchanged('override-secret');
+    expect(()=>exportBranch({source:staging,publicDir,branch:'override-private',noFetch:true,message:'Mention private runner'})).toThrow(/Disclosure check failed:[\s\S]*Commit message: forbidden pattern/);
+    assertUnchanged('override-private');
+    git(staging,['commit','--allow-empty','-m','Subject with TOP_SECRET']);
+    expect(()=>exportBranch({source:staging,publicDir,branch:'staging-secret',noFetch:true})).toThrow(/Disclosure check failed:[\s\S]*Commit message: forbidden pattern/);
+    assertUnchanged('staging-secret');
+    git(staging,['commit','--allow-empty','-m','Subject with private runner']);
+    expect(()=>exportBranch({source:staging,publicDir,branch:'staging-private',noFetch:true})).toThrow(/Disclosure check failed:[\s\S]*Commit message: forbidden pattern/);
+    assertUnchanged('staging-private');
+    const unbornStaging=join(root,'unborn-staging');
+    repo(unbornStaging);
+    write(unbornStaging,'.staging/config.json',JSON.stringify(config()));
+    write(unbornStaging,'.staging/upstream-rev',base+'\n');
+    write(unbornStaging,'shared.txt','private runner\ncontext\nchanged\nend\n');
+    exportBranch({source:unbornStaging,publicDir,branch:'unborn',noFetch:true});
+    expect(git(publicDir,['log','-1','--format=%s']).trim()).toBe('Update unborn');
   });
   it('refreshes a patch whose context drifted',()=>{
     const {root,staging,publicDir}=fixture();

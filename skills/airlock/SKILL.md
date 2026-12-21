@@ -71,6 +71,9 @@ merged product changes back to staging main.
    airlock export --branch <name>
    ```
 
+   Export reuses the staging `HEAD` commit subject by default. Pass
+   `--message <subject>` to override the public commit subject.
+
    Use `--no-changeset` only for genuinely non-releasable changes. If export
    requires a changeset for a releasable change, author it in staging and retry.
 

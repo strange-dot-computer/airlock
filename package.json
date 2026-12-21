@@ -1,5 +1,5 @@
 {
-  "name": "@strange-dot-computer/airlock",
+  "name": "@strange.computer/airlock",
   "version": "0.1.0",
   "description": "Clean-room staging-to-public repository sync, patch queue, and disclosure gate CLI",
   "license": "MIT",
@@ -34,6 +34,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.2.0",
     "@types/node": "^22.0.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.0"

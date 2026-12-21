@@ -1,5 +1,11 @@
 # @strange.computer/airlock
 
+## 0.1.1
+
+### Patch Changes
+
+- 4146219: Reuse the staging `HEAD` commit subject during `airlock export` instead of generating `"Export staging <branch>"`, add `--message` to override the exported commit message, and check exported commit messages against public disclosure patterns.
+
 ## 0.1.0
 
 ### Minor Changes

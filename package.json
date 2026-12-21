@@ -1,6 +1,6 @@
 {
   "name": "@strange.computer/airlock",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Clean-room staging-to-public repository sync, patch queue, and disclosure gate CLI",
   "license": "MIT",
   "type": "module",

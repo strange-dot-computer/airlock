@@ -13,6 +13,8 @@ pnpm exec airlock init
 
 Edit `.staging/config.json` to identify the repositories, their local checkout paths, staging-only and public-only files, reversible transforms, and disclosure rules. Keep the configuration and patches in staging. Clone the public repository into the configured `defaultPublicDir`, relative to the main staging checkout.
 
+The init command also installs the [Airlock agent skill](skills/airlock/SKILL.md) into `.agents/skills/airlock/`. To install the skill separately, run `npx skills add strange-dot-computer/airlock`.
+
 ## Workflow
 
 | Command | Purpose |
@@ -31,6 +33,17 @@ Export checks the recorded public revision before creating a branch. Sync again 
 ## Configuration
 
 `stagingOnly` and `publicOnly` accept repository-relative paths and glob patterns such as `internal/**` and `**/*.secret`. `transforms.replace` contains exact string swaps, with required matches by default. Patches in `.staging/patches` express public-to-staging changes in filename order. Export reverses patches before reversing replacements.
+
+To require release metadata for selected product changes, add the optional `changeset` setting to `.staging/config.json`.
+
+```json
+"changeset": {
+  "dir": ".changeset",
+  "requireFor": ["src/**"]
+}
+```
+
+`dir` defaults to `.changeset`. If the exported diff matches any of the nonempty `requireFor` globs, export requires a new or modified Markdown changeset directly in that directory, excluding README.md. Author changesets in staging. For a genuinely non-releasable change, use `airlock export --branch feature/example --no-changeset`.
 
 Configure `disclosure` with required files, license text, binary extensions, forbidden regular expressions, public-only forbidden expressions, per-file pattern overrides, and optional shell checks. `airlock check --target public --root PATH --config ABSOLUTE_CONFIG_PATH --skip-git` checks an independent public directory. Disclosure checks operate on the current file contents, so review the exported diff before publishing.
 

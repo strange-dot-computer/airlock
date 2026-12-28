@@ -1,5 +1,11 @@
 # @strange.computer/airlock
 
+## 0.2.0
+
+### Minor Changes
+
+- 632bfa4: Replay public commits as individual staging projections during sync, preserving authors and rewriting PR references.
+
 ## 0.1.1
 
 ### Patch Changes

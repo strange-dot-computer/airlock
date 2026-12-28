@@ -6,7 +6,7 @@ import { clean, commonRoot, copy, files, git, gitRoot, publicBase, revision, tem
 import { patchFiles, replace, transform } from './transforms.js';
 
 interface Roots { stagingRoot?: string; publicDir?: string }
-interface SyncOptions extends Roots { noFetch?: boolean; noCommit?: boolean; allowNonMain?: boolean; check?: boolean }
+export interface SyncOptions extends Roots { noFetch?: boolean; noCommit?: boolean; allowNonMain?: boolean; check?: boolean; prMap?: ReadonlyMap<number, number> }
 export interface ExportOptions { source?: string; publicDir?: string; branch: string; message?: string; noFetch?: boolean; resetBranch?: boolean; forceStaleBase?: boolean; noChangeset?: boolean; publicPr?: string; stagingPr?: number }
 function roots(options: Roots) {
   const staging = gitRoot(resolve(options.stagingRoot ?? process.cwd()));
@@ -25,9 +25,9 @@ function project(source: string, destination: string, staging: string, config: C
 function sameFile(a: string,b: string): boolean {
   return existsSync(a) && existsSync(b) && readFileSync(a).equals(readFileSync(b)) && (statSync(a).mode & 0o111) === (statSync(b).mode & 0o111);
 }
-function differences(projected: string, destination: string, config: Config): string[] {
+function differences(projected: string, destination: string, config: Config, destinationIsGit = true): string[] {
   const expected = files(projected,false).filter(p => shared(p,config));
-  const actual = files(destination).filter(p => shared(p,config));
+  const actual = files(destination,destinationIsGit).filter(p => shared(p,config));
   return [...new Set([...expected,...actual])].filter(p => !sameFile(join(projected,p),join(destination,p))).sort();
 }
 function install(projected: string, destination: string, config: Config): void {
@@ -35,9 +35,9 @@ function install(projected: string, destination: string, config: Config): void {
   for (const path of files(destination).filter(p => shared(p,config))) if (!expected.has(path)) rmSync(join(destination,path));
   for (const path of expected) copy(projected,destination,path);
 }
-function commit(root: string, message: string): void {
+function commit(root: string, message: string, env?: NodeJS.ProcessEnv): void {
   git(root,['add','-A']);
-  if (git(root,['diff','--cached','--name-only']).trim()) git(root,['commit','-m',message]);
+  if (git(root,['diff','--cached','--name-only']).trim()) git(root,['commit','-m',message], [0], env);
 }
 // Materialize the chosen commit without changing the user's public checkout.
 function checkoutBase(publicDir: string, dir: string, base: string): string {
@@ -66,27 +66,85 @@ export function parity(options: Roots = {}): string[] {
     return differences(dir,publicDir,config);
   });
 }
+const barePr = /(?<![A-Za-z0-9_.\-/&=])#([1-9]\d*)(?![\w.])/g;
+function rewriteReferences(message: string, publicRepo: string, prMap?: ReadonlyMap<number, number>): string {
+  return message.replace(barePr, (_, digits: string) => prMap?.has(Number(digits)) ? `#${prMap.get(Number(digits))}` : `${publicRepo}#${digits}`);
+}
+export function rewriteCommitMessage(message: string, publicRepo: string, publicSha: string, prMap?: ReadonlyMap<number, number>): string {
+  const text = rewriteReferences(message,publicRepo,prMap).replace(/\n+$/, '');
+  const separator = /^[A-Za-z][A-Za-z0-9-]*: /.test(text.split('\n').at(-1) ?? '') ? '\n' : '\n\n';
+  return `${text}${separator}Airlock-Public-Commit: ${publicSha}`;
+}
+function resolveStagingPrMap(staging: string, config: Config): Map<number, number> {
+  const map = new Map<number, number>();
+  try {
+    const prs = JSON.parse(run('gh',['pr','list','--repo',config.stagingRepo,'--state','all','--limit','200','--json','number,body'],staging)) as {number:number; body:string | null}[];
+    const escaped = config.publicRepo.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const pattern = new RegExp(`<!-- airlock:start -->\\s*Airlock (?:exported|merged): https://github\\.com/${escaped}/pull/([1-9]\\d*)/?\\s*<!-- airlock:end -->`, 'i');
+    for (const pr of prs) { const match = pattern.exec(pr.body ?? ''); if (match && !map.has(Number(match[1]))) map.set(Number(match[1]),pr.number); }
+  } catch { return new Map(); }
+  return map;
+}
 export function sync(options: SyncOptions = {}): void {
   const {staging,config,publicDir} = roots(options);
   if (!options.allowNonMain && git(staging,['branch','--show-current']).trim() !== 'main') throw new Error('Sync requires staging main (or --allow-non-main)');
   clean(staging); clean(publicDir);
-  const base = publicBase(publicDir,options.noFetch);
+  const base = publicBase(publicDir,options.noFetch), marker = revPath(staging,config);
+  const prevBase = existsSync(marker) ? readFileSync(marker,'utf8').trim() : '';
   temporary(dir => {
-    const projected = join(dir,'projection'); mkdirSync(projected);
     const checkout = checkoutBase(publicDir,dir,base);
-    project(checkout,projected,staging,config,'staging');
-    const marker = revPath(staging,config);
-    const stale = !existsSync(marker) || readFileSync(marker,'utf8').trim() !== base;
-    if (options.check) {
-      const changes = differences(projected,staging,config);
-      if (stale || changes.length) throw new Error(`Sync required: ${[...(stale ? ['upstream revision'] : []),...changes].join(', ')}`);
-      return;
+    const projection = (sha: string, name: string) => {
+      git(checkout,['checkout','--detach','--force',sha]); git(checkout,['clean','-fd']);
+      const projected = join(dir,name); mkdirSync(projected);
+      project(checkout,projected,staging,config,'staging');
+      assertDisclosure({root:projected,config,target:'staging',skipGit:true});
+      return projected;
+    };
+    const writeMarker = (sha: string) => { mkdirSync(dirname(marker),{recursive:true}); writeFileSync(marker,`${sha}\n`); };
+    if (options.check || options.noCommit) {
+      const projected = join(dir,'projection'); mkdirSync(projected);
+      project(checkout,projected,staging,config,'staging');
+      if (options.check) {
+        const changes = differences(projected,staging,config);
+        if (prevBase !== base || changes.length) throw new Error(`Sync required: ${[...(prevBase !== base ? ['upstream revision'] : []),...changes].join(', ')}`);
+        return;
+      }
+      assertDisclosure({root:projected,config,target:'staging',skipGit:true});
+      install(projected,staging,config); writeMarker(base); return;
     }
-    // Check the prospective shared tree before modifying staging.
-    assertDisclosure({root:projected,config,target:'staging',skipGit:true});
-    install(projected,staging,config);
-    mkdirSync(dirname(marker),{recursive:true}); writeFileSync(marker,`${base}\n`);
-    if (!options.noCommit) commit(staging,`Sync public ${base.slice(0,12)}`);
+    let ancestor = false;
+    if (prevBase && prevBase !== base) {
+      try { git(publicDir,['merge-base','--is-ancestor',prevBase,base]); ancestor = true; } catch { /* snapshot for unrelated or invalid revisions */ }
+    }
+    if (!ancestor) { const projected = projection(base,'projection'); install(projected,staging,config); writeMarker(base); commit(staging,`Sync public ${base.slice(0,12)}`); return; }
+    const commits = git(publicDir,['rev-list','--first-parent','--reverse',`${prevBase}..${base}`]).trim().split('\n').filter(Boolean);
+    if (!commits.length || git(publicDir,['rev-parse','--verify',`${commits[0]}^1`],[0,128]).trim() !== prevBase) {
+      const projected = projection(base,'projection'); install(projected,staging,config); writeMarker(base); commit(staging,`Sync public ${base.slice(0,12)}`); return;
+    }
+    const messages = commits.map(sha => git(publicDir,['log','-1','--format=%B',sha]));
+    const prMap = options.prMap ?? (!options.noFetch && messages.some(message => { barePr.lastIndex = 0; return barePr.test(message); }) ? resolveStagingPrMap(staging,config) : undefined);
+    const summary = (indices: number[]) => indices.map(i => `- ${messages[i]!.split('\n')[0]!}`).join('\n');
+    const projections: string[] = []; let fallback = false;
+    for (let i = 0; i < commits.length; i++) {
+      try { projections.push(projection(commits[i]!,`proj-${i}`)); }
+      catch (error) { if (i === commits.length - 1) throw error; fallback = true; break; }
+    }
+    if (fallback) {
+      const projected = projection(base,'final'); install(projected,staging,config); writeMarker(base);
+      commit(staging,rewriteCommitMessage(`Sync public ${base.slice(0,12)}\n\n${summary(commits.map((_,i)=>i))}`,config.publicRepo,base,prMap)); return;
+    }
+    let currentTree = staging; let pending: number[] = [];
+    for (let i = 0; i < commits.length; i++) {
+      const sha = commits[i]!, projected = projections[i]!;
+      if (!differences(projected,currentTree,config,currentTree === staging).length) { pending.push(i); continue; }
+      install(projected,staging,config); writeMarker(sha);
+      const [name,email,date] = git(publicDir,['log','-1','--format=%an%x00%ae%x00%aI',sha]).trim().split('\0');
+      commit(staging,rewriteCommitMessage(messages[i]!,config.publicRepo,sha,prMap),{GIT_AUTHOR_NAME:name,GIT_AUTHOR_EMAIL:email,GIT_AUTHOR_DATE:date});
+      pending = []; currentTree = projected;
+    }
+    if (readFileSync(marker,'utf8').trim() !== base) {
+      writeMarker(base); commit(staging,rewriteCommitMessage(`Sync public ${base.slice(0,12)}\n\n${summary(pending)}`,config.publicRepo,base,prMap));
+    }
   });
 }
 export function exportBranch(options: ExportOptions): void {

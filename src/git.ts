@@ -3,13 +3,13 @@ import { existsSync, lstatSync, readdirSync, mkdirSync, copyFileSync, chmodSync,
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
-export function run(command: string, args: string[], cwd: string, allowed = [0], input?: string): string {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input });
+export function run(command: string, args: string[], cwd: string, allowed = [0], input?: string, env?: NodeJS.ProcessEnv): string {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input, env: env ? { ...process.env, ...env } : process.env });
   if (result.error) throw result.error;
   if (!allowed.includes(result.status ?? -1)) throw new Error(`${command} ${args.join(' ')} failed: ${result.stderr || result.stdout}`.trim());
   return result.stdout;
 }
-export const git = (root: string, args: string[], allowed = [0]) => run('git', args, root, allowed);
+export const git = (root: string, args: string[], allowed = [0], env?: NodeJS.ProcessEnv) => run('git', args, root, allowed, undefined, env);
 export const gitRoot = (root: string) => git(root, ['rev-parse', '--show-toplevel']).trim();
 export const revision = (root: string, ref = 'HEAD') => git(root, ['rev-parse', '--verify', ref]).trim();
 export function files(root: string, useGit = true): string[] {

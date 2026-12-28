@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { matches, validateConfig, init, check, snapshot, sync, exportBranch, parity, refreshPatches, upsertMarker, validatePrUrl, type Config } from '../src/index.js';
+import { matches, validateConfig, init, check, snapshot, sync, exportBranch, parity, refreshPatches, rewriteCommitMessage, upsertMarker, validatePrUrl, type Config } from '../src/index.js';
 import { git } from '../src/git.js';
 const temporary: string[] = [];
 afterEach(() => { for (const dir of temporary.splice(0)) rmSync(dir,{recursive:true,force:true}); });
@@ -47,6 +47,49 @@ describe('repository operations',()=>{
     expect(read(staging,'.staging/upstream-rev').trim()).toBe(git(publicDir,['rev-parse','HEAD']).trim());
     expect(parity({stagingRoot:staging,publicDir})).toEqual([]);
     sync({stagingRoot:staging,publicDir,noFetch:true,check:true});
+  });
+  it('replays projected commits, folds public-only changes and preserves authors',()=>{
+    const {staging,publicDir}=fixture();
+    write(publicDir,'a.txt','a'); git(publicDir,['add','-A']); git(publicDir,['commit','--author','Alice <alice@example.com>','-m','First #12 and #34 other/repo#9']);
+    const first=git(publicDir,['rev-parse','HEAD']).trim();
+    write(publicDir,'public-only.txt','middle'); git(publicDir,['add','-A']); git(publicDir,['commit','-m','Middle']);
+    write(publicDir,'b.txt','b'); git(publicDir,['add','-A']); git(publicDir,['commit','-m','Second']);
+    write(publicDir,'public-only.txt','last'); git(publicDir,['add','-A']); git(publicDir,['commit','-m','Trailing #12']);
+    const last=git(publicDir,['rev-parse','HEAD']).trim();
+    sync({stagingRoot:staging,publicDir,noFetch:true,prMap:new Map([[12,99]])});
+    const log=git(staging,['log','-3','--format=%B%x00%an <%ae>']);
+    expect(log).toContain('First #99 and example/project#34 other/repo#9');
+    expect(log).toContain(`Airlock-Public-Commit: ${first}`); expect(log).toContain('Alice <alice@example.com>');
+    expect(log).toContain(`Sync public ${last.slice(0,12)}`); expect(log).toContain('- Trailing #99');
+    expect(read(staging,'.staging/upstream-rev').trim()).toBe(last);
+  });
+  it('falls back for an invalid intermediate projection and rejects an invalid final projection',()=>{
+    const {staging,publicDir}=fixture();
+    write(publicDir,'shared.txt','broken'); git(publicDir,['add','-A']); git(publicDir,['commit','-m','Broken #12']);
+    write(publicDir,'shared.txt','public runner\ncontext\nend\n'); write(publicDir,'new.txt','ok'); git(publicDir,['add','-A']); git(publicDir,['commit','-m','Fixed']);
+    const base=git(publicDir,['rev-parse','HEAD']).trim();
+    sync({stagingRoot:staging,publicDir,noFetch:true,prMap:new Map([[12,99]])});
+    expect(git(staging,['log','-1','--format=%B'])).toContain(`Sync public ${base.slice(0,12)}\n\n- Broken #99\n- Fixed`);
+    const head=git(staging,['rev-parse','HEAD']);
+    write(publicDir,'shared.txt','broken again'); commit(publicDir);
+    expect(()=>sync({stagingRoot:staging,publicDir,noFetch:true})).toThrow();
+    expect(git(staging,['rev-parse','HEAD'])).toBe(head); expect(git(staging,['status','--porcelain'])).toBe('');
+  });
+  it('does not rewrite URL query values or decimal references',()=>{
+    expect(rewriteCommitMessage('See https://example.com/?id=#12 and #123.45 and #12','example/project','abc',new Map([[12,99]])))
+      .toBe('See https://example.com/?id=#12 and #123.45 and #99\n\nAirlock-Public-Commit: abc');
+  });
+  it('uses a snapshot when the previous base is only a second-parent ancestor',()=>{
+    const {staging,publicDir}=fixture();
+    git(publicDir,['checkout','-b','side']); write(publicDir,'side.txt','side'); const previous=commit(publicDir);
+    git(publicDir,['checkout','main']); write(publicDir,'main.txt','main'); commit(publicDir);
+    git(publicDir,['merge','--no-ff','side','-m','Merge side']);
+    const base=git(publicDir,['rev-parse','HEAD']).trim();
+    write(staging,'.staging/upstream-rev',previous+'\n'); commit(staging);
+    const before=git(staging,['rev-parse','HEAD']).trim();
+    sync({stagingRoot:staging,publicDir,noFetch:true});
+    expect(git(staging,['log','--format=%s',`${before}..HEAD`]).trim()).toBe(`Sync public ${base.slice(0,12)}`);
+    expect(read(staging,'side.txt')).toBe('side'); expect(read(staging,'main.txt')).toBe('main');
   });
   it('overrides the exported commit message and checks commit messages against public disclosure patterns',()=>{
     const {root,staging,publicDir,base}=fixture();
